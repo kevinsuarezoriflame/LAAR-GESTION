@@ -6,6 +6,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Gestión de Pedidos Courier · v51.7 / sincronización optimizada</title>
@@ -507,6 +508,12 @@ textarea{width:100%;min-height:460px;border:1px solid #ccd4d9;border-radius:8px;
         <textarea id="txtLaar" placeholder="Pega aquí la Base LAAR, incluyendo la fila de encabezados..."></textarea>
         <div class="note" style="margin-top:7px">Puedes procesar LAAR BASE todas las veces que necesites durante el día. Cada nueva pega vuelve a cruzar las guías y refresca fecha de entrega, estado y días.</div>
         <div class="actions"><span></span><button class="btn-yellow" id="processLaar">Procesar actualización LAAR</button></div>
+        <div style="margin:12px 0;padding:10px 13px;background:#edf7f2;border:1px solid #cde5d8;border-radius:9px;font-size:13px">
+<strong style="color:#17675b">Publicación automática · Distribución</strong>
+<div id="dpStatus" role="status" aria-live="polite" style="margin:5px 0">Se activa al confirmar la última base (LAAR).</div>
+<div id="dpUid" hidden style="font-size:12px;overflow-wrap:anywhere;user-select:all"></div>
+<button type="button" class="btn-yellow" id="dpRetry" hidden style="display:none">Reintentar publicación confirmada / vincular equipo</button>
+</div>
         </div>
       </div>
       <div id="pasteTc" style="display:none">
@@ -877,6 +884,255 @@ async function laarServerWait(promise,ms=45000,label='Firestore'){
     error.code='sync-timeout';reject(error);
   },ms)})]);}finally{clearTimeout(timer)}
 }
+// Piloto Distribución: cola de proyecciones reducidas, no bases auxiliares.
+// Cada paquete queda confirmado atómicamente junto con sus pedidos canónicos.
+const DP_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
+const DP_LIMIT=3000;
+let dpDestination=null;
+const dpOutbox=()=>firestore.collection('_system');
+const dpState=()=>firestore.collection('_system').doc('laar_portal_delta_v1');
+const dpFV=()=>firebase.firestore.FieldValue;
+function dpStable(v){if(Array.isArray(v))return '['+v.map(dpStable).join(',')+']';if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+dpStable(v[k])).join(',')+'}';return JSON.stringify(v)}
+const dpSame=(a,b)=>dpStable(a)===dpStable(b);
+const dpProjection=(()=>{
+ function urbanoTrackingNumber(value){const v=String(value??'').trim().toUpperCase().replace(/\.0+$/,'');const m=v.match(/^(?:FLA)?(419000\d{1,24})$/);return m?m[1]:''}
+function compactMemberName(value){const parts=String(value??'').trim().replace(/\s+/g,' ').split(' ').filter(Boolean);if(parts.length<=2)return parts.join(' ');return [parts[0],parts.at(-1)].join(' ')}
+function shipmentTrackingGuide(p){if(p.courier!=='urbano')return String(p.trackingGuide||p.guide||'').trim();return urbanoTrackingNumber(p.trackingGuide)||urbanoTrackingNumber(p.guide)}
+function statusText(value){const raw=typeof value==='string'?value.trim().replace(/\s+/g,' '):'';if(!raw)return '';const key=raw.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();const patterns=[
+ /^REPORTADO ENTREGADO EN AGENCIA/,/^REPORTADO ENTREGADO EN APP/,/^REPORTADO ENTREGADO/,/^CERTIFICACION DE PRUEBA DE ENTREGA/,/^ENTREGA DIGITALIZADA/,/^DEVOLUCION\s*\/\s*ENTREGA/,/^NO ENTREGADO/,/^NO ENTREGADA/,/^ENTREGA (?:EXITOSA|EFECTIVA|REALIZADA|CONFIRMADA|COMPLETADA|FINALIZADA)/,/^RECIBIDO POR (?:CLIENTE|DESTINATARIO)/,/^DISPONIBLE EN AGENCIA/,/^RECIBIDO EN AGENCIA/,/^ARRIBO A AGENCIA/,/^INGRESANDO EN AGENCIA/,/^ENTREGADO EN (?:AGENCIA|OFICINA|ENLACE)/,/^ENTREGAD[OA]/,/^CON NOVEDAD/,/^NOVEDAD/,/^DEVOLUCION/,/^DEVUELT[OA]/,/^RETORNO/,/^RECHAZAD[OA]/,/^DIRECCION INCORRECTA/,/^VISITAD[OA]/,/^PENDIENTE DE (?:ENTREGA|RETIRO|RECOLECCION)/,/^PENDIENTE/,/^POR RECOLECTAR/,/^SOLICITUD DE SERVICIO/,/^EN BODEGA/,/^DESPACHADO A DESTINO/,/^ARRIBADO EN DESTINO/,/^SALIO (?:A RUTA|PARA ENTREGA)/,/^ZONA DE ENTREGA/,/^EN RUTA(?: DE ENTREGA)?/,/^EN DISTRIBUCION/,/^EN TRANSITO/,/^EMBARCANDO/,/^EN OPERATIVO/,/^OPERATIVO/,/^RECOLECTAD[OA]/,/^DESPACHAD[OA]/,/^EN PROCESO/,/^RECIBID[OA]/,/^EN AGENCIA/];
+ for(const re of patterns){const m=key.match(re);if(m&&(!key[m[0].length]||/[^A-Z0-9]/.test(key[m[0].length])))return raw.slice(0,m[0].length)}return 'Estado no clasificado';}
+const txt=v=>String(v??'').trim(), norm=v=>txt(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase(), code=v=>/^\d{5,15}$/.test(txt(v).replace(/\.0$/,''))?txt(v).replace(/\.0$/,''):'';
+function sourceMemberName(c,o){const fields=c==='servientrega'?['nombreSocio','tcNombreSocio','socioNombre','memberName']:c==='laar'?['nombreSocio','memberName']:['memberName','nombreSocio'];for(const k of fields){const v=typeof o[k]==='string'?o[k].trim():'';if(v)return compactMemberName(v.slice(0,120));}return ''}
+function day(v){let s=txt(v),m;if(v?.toDate)v=v.toDate();if(v instanceof Date&&!isNaN(v))return v.toISOString().slice(0,10);if((m=s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/)))return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');if((m=s.match(/^(\d{1,2})[\/\.\-](\d{1,2})[\/\.\-](\d{4})/)))return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');if(/^\d+(\.\d+)?$/.test(s)&&+s>30000&&+s<90000)return new Date(Date.UTC(1899,11,30)+Math.floor(+s)*86400000).toISOString().slice(0,10);return ''}
+function normalize(c,o,closed=new Set()){
+ if(!o||o._deleted||o._active===false||o._testSync||o.archived||o._archived===true)return null;
+ const u=c==='urbano',g=txt(u?o.guide:o.guia),dist=txt(u?o.codDist:o.codDistr).replace(/\.0$/,''),rec=txt(u?o.recipient:(o.destinatarioOrigen||o.destinatario)),n=Number(dist),ch=norm(u?o.channel:o.canal),date=day(u?o.guideDate:o.fechaGuia),month=date.slice(0,7)||(/^\d{4}-\d{2}$/.test(txt(o.mes))?txt(o.mes):'');
+ if(!g||!month||closed.has(month))return null;
+ const officeName=/OF\.?\s*(SERVIENTREGA|LAAR|URBANO)|OFICINA|AGENCIA|CENTRO DE SERVICIO|SERVICE CENTRE/.test(norm(rec));
+ const agencyCode=(n>=500&&n<=599)||(n>=5000&&n<=5999)||(c!=='servientrega'&&n>=9000&&n<=9100)||(c==='laar'&&n>=800&&n<=899&&officeName);
+ const route=['HD','PUP','SPO'].includes(ch)?ch:(n>=600&&n<=799)?'SPO':(agencyCode||officeName)?'PUP':'HD';
+ const pickup=route!=='HD';
+ let member=code(o.socio)||code(o.tcSocio);if(!member&&route==='HD'&&dist.length>=5)member=code(dist);if(!member)return null;
+ // LAAR's authoritative nested value takes precedence over stale root fields.
+ let rawStatus=c==='laar'?(o.laarActual&&Object.prototype.hasOwnProperty.call(o.laarActual,'estadoLaar')?o.laarActual.estadoLaar:o.estadoLaar):o.status;
+ // Urbano shows ENTREGADO in its operational view when status is empty but a delivery date exists.
+ // Reuse the already-read source record; do not query or publish the delivery date.
+ if(u&&!txt(rawStatus)){
+  const delivery=day(o.deliveryDate),parsed=delivery?new Date(delivery+'T00:00:00Z'):null;
+  if(parsed&&!isNaN(parsed.getTime())&&parsed.toISOString().slice(0,10)===delivery)rawStatus='Entregado';
+ }
+ const memberName=sourceMemberName(c,o),urbanNumber=u?(urbanoTrackingNumber(o.wyb)||urbanoTrackingNumber(o.guide)):'';
+ // Do not publish free-form comments or recipient names. Only recognized agency-like labels.
+ return {member,entry:{courier:c,status:statusText(rawStatus),guide:g.slice(0,80),trackingGuide:u?urbanNumber:g.slice(0,80),...(u?{trackingGuideVerified:!!urbanNumber}:{}),order:txt(u?o.order:c==='laar'?o.pedido:o.numeroOrden).slice(0,60),date,month,pickup,route,agency:route==='PUP'&&officeName?rec.slice(0,160):'',...(memberName?{memberName}:{}),...(c==='servientrega'?{responsable:typeof o.responsable==='string'?o.responsable.trim().slice(0,80):''}:{})}};
+}
+
+ return o=>normalize('laar',o);
+})();
+function dpJournalEvent(id,old,next){
+ const from=dpProjection(old),to=dpProjection(next);
+ if(dpSame(from,to))return null;
+ return {id:String(id),from,to};
+}
+function dpPacket(tx,ref,events){
+ if(events.length)tx.set(ref,{version:1,events,laarPortalPendingAt:dpFV().serverTimestamp()});
+}
+function dpEntryKey(id,p){
+ const bytes=new TextEncoder().encode(id+'|'+p.guide+'|'+p.order);
+ return 'g'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+const dpIdentity=(a,b)=>a&&b&&a.courier==='laar'&&b.courier==='laar'&&String(a.guide)===String(b.guide)&&String(a.order||'')===String(b.order||'');
+function dpValidProjection(p){
+ if(p===null)return true;
+ if(!p||!/^\d{5,15}$/.test(p.member)||!p.entry||typeof p.entry!=='object')return false;
+ const e=p.entry,allowed=['courier','status','guide','trackingGuide','order','date','month','pickup','route','agency','memberName'];
+ if(Object.keys(e).some(k=>!allowed.includes(k)))return false;
+ if(e.courier!=='laar'||!['HD','PUP','SPO'].includes(e.route)||e.pickup!==(e.route!=='HD'))return false;
+ if(typeof e.guide!=='string'||!e.guide||e.guide.length>80||e.trackingGuide!==e.guide||typeof e.order!=='string'||e.order.length>60)return false;
+ if(typeof e.date!=='string'||e.date&&!/^\d{4}-\d{2}-\d{2}$/.test(e.date)||!/^\d{4}-\d{2}$/.test(e.month))return false;
+ if(e.date&&e.date.slice(0,7)!==e.month)return false;
+ if(typeof e.status!=='string'||e.status.length>100||typeof e.agency!=='string'||e.agency.length>160)return false;
+ if(e.memberName!==undefined&&(typeof e.memberName!=='string'||e.memberName.length>120))return false;
+ return true;
+}
+function dpMembers(events){return [...new Set(events.flatMap(e=>[e.from?.member,e.to?.member]).filter(Boolean))]}
+function dpApplyForMember(member,prior,events){
+ const entries={...prior};
+ for(const {id,from,to} of events){
+  if(from?.member===member&&(!to||to.member!==member||!dpIdentity(from.entry,to.entry))){
+   for(const [k,v] of Object.entries(entries))if(dpIdentity(v,from.entry))delete entries[k];
+  }
+  if(to?.member!==member)continue;
+  const p=to.entry;
+  const matches=Object.keys(entries).filter(k=>dpIdentity(entries[k],p));
+  if(!matches.length){entries[dpEntryKey(id,p)]=p;continue}
+  for(const k of matches){
+   const prev=entries[k],next={...prev,...p};
+   if(!p.status&&prev.status)next.status=prev.status;
+   entries[k]=next;
+  }
+ }
+ return entries;
+}
+// Connected members (ownership corrections) must be changed in the same transaction.
+// One original transaction has <=150 orders, hence <=300 members.
+async function dpPublishPacket(dest,events){
+ const members=dpMembers(events);
+ if(members.length>300)throw Error('Paquete excede el límite de seguridad.');
+ return dest.runTransaction(async tx=>{
+  dpCheckLease();
+  const refs=members.map(m=>dest.collection('portal_laar').doc(m));
+  const docs=await Promise.all(refs.map(ref=>tx.get(ref)));
+  let writes=0;
+  for(let i=0;i<members.length;i++){
+   const prior=docs[i].exists?(docs[i].data().entries||{}):{};
+   const entries=dpApplyForMember(members[i],prior,events);
+   if(dpSame(prior,entries))continue;
+   tx.set(refs[i],{entries,updatedAt:dpFV().serverTimestamp()});writes++;
+  }
+  return {reads:members.length,writes};
+ });
+}
+function dpCheckLease(){if(!dpToken||dpLeaseError)throw Error('La carga ya no está autorizada; publicación pendiente.')}
+// El respaldo solo aparece cuando se necesita. La preferencia local no concede permisos.
+const DP_RETRY_KEY='distribucion-laar-retry-visible-v1';
+function dpRetryUI(show,persist=true){
+ const b=document.getElementById('dpRetry');if(b){b.hidden=!show;if(show)b.style.removeProperty('display');else b.style.display='none';}
+ if(persist)try{localStorage.setItem(DP_RETRY_KEY,show?'1':'0')}catch{}
+}
+function dpRestoreRetryUI(){let show=false;try{show=localStorage.getItem(DP_RETRY_KEY)==='1'}catch{}dpRetryUI(show,false)}
+function dpMessage(msg,uid=''){
+ const el=document.getElementById('dpStatus'),code=document.getElementById('dpUid');
+ if(el)el.textContent=msg;
+ if(code){code.hidden=!uid;code.textContent=uid?'UID para autorizar este equipo: '+uid:''}
+}
+async function dpConnect(){
+ if(!dpDestination){
+  const app=firebase.apps.find(a=>a.name==='distribucion-emisor-laar-v1')||firebase.initializeApp(DP_CONFIG,'distribucion-emisor-laar-v1');
+  dpDestination={auth:app.auth(),db:app.firestore()};
+ }
+ const a=dpDestination.auth;
+ await a.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
+ await new Promise((resolve,reject)=>{const off=a.onAuthStateChanged(()=>{queueMicrotask(()=>off());resolve()},reject)});
+ if(!a.currentUser)await a.signInAnonymously();
+ if(!a.currentUser?.isAnonymous)throw Error('Identidad del emisor no válida.');
+ const uid=a.currentUser.uid;
+ try{await dpDestination.db.collection('portal_push_state').doc('laar').get({source:'server'});}
+ catch(e){dpMessage('Publicación pendiente. Autoriza este navegador en Firebase de Distribución y pulsa reintentar.',uid);throw e}
+ return dpDestination.db;
+}
+async function dpVerifyLease(){
+ dpCheckLease();
+ const lock=await dpLockRef().get({source:'server'});
+ if(!lock.exists||lock.data().token!==dpToken||Number(lock.data().until)<=Date.now())throw Error('Bloqueo de carga perdido; reintenta la publicación.');
+}
+async function dpDrain(){
+ dpCheckLease();
+ const dest=await dpConnect();
+ const control=await dpState().get({source:'server'}),frontier=control.data()?.frontierAt;
+ if(!frontier){dpMessage('Equipo autorizado · todavía no hay una base courier final confirmada.');dpRetryUI(false);return}
+ let packets=0,reads=0,writes=0,paused=false;
+ while(true){
+  dpCheckLease();
+  const q=await dpOutbox().where('laarPortalPendingAt','>',firebase.firestore.Timestamp.fromMillis(0)).where('laarPortalPendingAt','<=',frontier).orderBy('laarPortalPendingAt').limit(8).get({source:'server'});
+  if(q.empty)break;
+  for(const d of q.docs){
+   dpCheckLease();
+   const events=d.data().events;
+   if(!Array.isArray(events)||!events.length||d.data().version!==1)throw Error('Paquete de publicación no compatible. Se conservó el registro.');
+   if(events.some(e=>typeof e.id!=='string'||!e.id||e.id.length>240||(!e.from&&!e.to)||!dpValidProjection(e.from)||!dpValidProjection(e.to)))throw Error('Paquete inválido. No se publicó.');
+   if(reads+dpMembers(events).length>DP_LIMIT){paused=true;break;}
+   await dpVerifyLease();
+   const result=await dpPublishPacket(dest,events);
+   reads+=result.reads;writes+=result.writes;
+   // Acknowledge only after the destination has confirmed all changes. Retries are idempotent.
+   await d.ref.set({events:[],published:true,laarPortalPendingAt:null,publishedAt:dpFV().serverTimestamp()},{merge:true});
+   packets++;
+   dpMessage('Distribución · '+packets+' paquetes confirmados · '+writes+' socios actualizados.');
+  }
+  if(paused||q.size<8)break;
+ }
+ if(packets)await dest.collection('portal_push_state').doc('laar').set({lastSuccess:dpFV().serverTimestamp(),packets,members:writes,complete:!paused});
+ dpRetryUI(paused);
+ dpMessage(paused?'Distribución · pausa preventiva: '+writes+' cambios publicados. Los pendientes se conservan para el siguiente cierre o reintento.':packets?'Distribución actualizada · '+writes+' escrituras de socios · '+reads+' lecturas de publicación.':'Distribución · sin cambios pendientes. 0 escrituras de socios.');
+}
+async function dpFinalCourier(){
+ try{
+  dpCheckLease();
+  // Only a successful final courier import advances the publication frontier.
+  await firestore.runTransaction(async tx=>{
+   dpCheckLease();
+   const lock=await tx.get(dpLockRef());
+   if(!lock.exists||lock.data().token!==dpToken||Number(lock.data().until)<=Date.now())throw Error('Bloqueo perdido, no se avanzó la publicación.');
+   tx.set(dpState(),{version:1,frontierAt:dpFV().serverTimestamp()},{merge:true});
+  });
+  dpMessage('Publicando únicamente los cambios confirmados en Distribución…');
+  await dpDrain();
+ }catch(e){dpError(e)}
+}
+function dpError(e){
+ dpRetryUI(true);
+ console.warn('Publicación Distribución pendiente',e);
+ const uid=dpDestination?.auth?.currentUser?.uid||'';
+ if(e?.code==='permission-denied')dpMessage('La carga original está confirmada. Distribución pendiente: autoriza este equipo y pulsa reintentar.',uid);
+ else dpMessage('Distribución pendiente · '+String(e?.message||e).slice(0,200)+'. La carga original no se revierte.',uid);
+}
+
+
+// Serializa cargas de bases entre PCs; el flujo operativo y sus botones siguen iguales.
+const dpLockRef=()=>firestore.collection('_system').doc('laar_portal_import_lock_v1');
+let dpToken='',dpLeaseError=null;
+const DP_LEASE=180000;
+async function dpRunLocked(action){
+ if(dpToken)throw Error('Ya hay una carga en ejecución.');
+ if(!firebaseReady||!firestore)throw Error('Firebase no conectado.');
+ const token=crypto.randomUUID(),ref=dpLockRef();let renew=null,heartbeat=null;
+ await firestore.runTransaction(async tx=>{
+  const snap=await tx.get(ref),v=snap.data();
+  if(v?.token&&Number(v.until)>Date.now())throw Error('Otro equipo está procesando bases LAAR. Espera a que finalice.');
+  tx.set(ref,{token,until:Date.now()+DP_LEASE});
+ });
+ dpToken=token;dpLeaseError=null;
+ heartbeat=setInterval(()=>{
+  if(renew||dpLeaseError)return;
+  renew=firestore.runTransaction(async tx=>{
+   const snap=await tx.get(ref);if(snap.data()?.token!==token||Number(snap.data()?.until)<=Date.now())throw Error('Bloqueo de carga vencido.');
+   tx.set(ref,{token,until:Date.now()+DP_LEASE});
+  }).catch(e=>{dpLeaseError=e}).finally(()=>{renew=null});
+ },45000);
+ try{return await action()}finally{
+  clearInterval(heartbeat);
+  if(renew)await renew;
+  try{await firestore.runTransaction(async tx=>{const snap=await tx.get(ref);if(snap.data()?.token===token)tx.set(ref,{token:'',until:0})})}catch(e){console.warn('Bloqueo LAAR vencerá automáticamente.',e)}
+  dpToken='';dpLeaseError=null;
+ }
+}
+// Only compare changed official shipment docs, never scan auxiliary files.
+// Firestore merge:true merges nested maps; match that behavior in the projection.
+function dpMergeCanonical(old,patch){
+ const next={...(old||{})};
+ for(const [k,v] of Object.entries(patch||{})){
+  if(v&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length&&next[k]&&typeof next[k]==='object'&&!Array.isArray(next[k]))next[k]=dpMergeCanonical(next[k],v);
+  else next[k]=v;
+ }
+ return next;
+}
+async function dpCommitLaarChunk(chunk){
+ const packet=dpOutbox().doc();
+ return firestore.runTransaction(async tx=>{
+  dpCheckLease();const lock=await tx.get(dpLockRef());
+  if(lock.data()?.token!==dpToken||Number(lock.data()?.until)<=Date.now())throw Error('Bloqueo de carga vencido.');
+  const refs=chunk.map(x=>firestore.collection('pedidos').doc(x.id));
+  const docs=await Promise.all(refs.map(ref=>tx.get(ref)));const events=[];
+  for(let i=0;i<chunk.length;i++){
+   const old=docs[i].exists?docs[i].data():null;
+   const next=dpMergeCanonical(old,chunk[i].patch);
+   const event=dpJournalEvent(chunk[i].id,old,next);if(event)events.push(event);
+   tx.set(refs[i],chunk[i].patch,{merge:true});
+  }
+  dpPacket(tx,packet,events);
+ });
+}
+
 async function cloudPatchOrders(items,onProgress=null){
   if(!items?.length)return 0;
   if(!firebaseReady||!firestore)throw new Error('Firebase no está conectado para escritura.');
@@ -890,9 +1146,13 @@ async function cloudPatchOrders(items,onProgress=null){
   const ops=[...byId.entries()].map(([id,patch])=>{const baseline=confirmedOrders.get(id);return {id,patch:Object.fromEntries(Object.entries(patch).filter(([k,v])=>!baseline||JSON.stringify(baseline[k])!==JSON.stringify(v)))};}).filter(x=>Object.keys(x.patch).length);
   let confirmed=0;
   for(let i=0;i<ops.length;i+=120){
-    const chunk=ops.slice(i,i+120),batch=firestore.batch();
-    chunk.forEach(({id,patch})=>batch.set(firestore.collection('pedidos').doc(id),patch,{merge:true}));
-    await laarServerWait(batch.commit(),45000,'Lote LAAR '+(Math.floor(i/120)+1));
+    const chunk=ops.slice(i,i+120);
+    if(dpToken)await dpCommitLaarChunk(chunk);
+    else{
+      const batch=firestore.batch();
+      chunk.forEach(({id,patch})=>batch.set(firestore.collection('pedidos').doc(id),patch,{merge:true}));
+      await laarServerWait(batch.commit(),45000,'Lote LAAR '+(Math.floor(i/120)+1));
+    }
     for(const {id,patch} of chunk){confirmedOrders.set(id,{...(confirmedOrders.get(id)||{}),...patch});if(db.orders[id])Object.assign(db.orders[id],patch);}
     confirmed+=chunk.length;
     if(typeof onProgress==='function')onProgress(confirmed,ops.length);
@@ -1384,6 +1644,7 @@ async function ingestLaar(){
     setLaarSyncState({ok:true,message:`LAAR revisada: ${reviewed} guía(s). Firebase ya contiene los resultados actuales.`});
     renderPasteStates();
     toast(`LAAR actual: ${matched}/${reviewed} cruzadas · sin resultados nuevos.`);
+    if(matched)await dpFinalCourier();else dpMessage('No hubo guías reconocidas; no se abrió una nueva publicación.');
     return;
   }
 
@@ -1413,6 +1674,7 @@ async function ingestLaar(){
     renderAll();
     document.getElementById('txtLaar').value='';
     toast(`LAAR sincronizada: ${updated} resultado(s) nuevo(s) confirmados.`);
+    if(matched)await dpFinalCourier();
   }catch(e){
     console.error('Carga LAAR Firebase:',e);
     db.lastLaarSync={ok:false,pending:e?.code==='sync-timeout',at:new Date().toISOString(),message:e?.code==='sync-timeout'?'Sin confirmación por demora de red. La escritura podría completarse posteriormente; no borres ni repitas la carga sin verificar.':firebaseErrorText(e)};
@@ -2895,9 +3157,16 @@ for(const [id,action] of [['processNormal',ingestNormal],['processLaar',ingestLa
     e.stopImmediatePropagation();if(loadBusy)return;
     if(!monthReady)return toast('Espera a que Firebase confirme la carga del mes.');
     loadBusy=true;e.currentTarget.disabled=true;const button=e.currentTarget;
-    try{await action();}catch(err){reportCloudError(err);}finally{loadBusy=false;button.disabled=false;scheduleViews();}
+    try{await dpRunLocked(action);}catch(err){reportCloudError(err);}finally{loadBusy=false;button.disabled=false;scheduleViews();}
   },true);
 }
+dpRestoreRetryUI();
+document.getElementById('dpRetry').addEventListener('click',async()=>{
+ if(loadBusy)return;
+ if(!monthReady)return toast('Espera a que Firebase confirme la carga del mes.');
+ const b=document.getElementById('dpRetry');loadBusy=true;b.disabled=true;
+ try{await dpRunLocked(async()=>{dpMessage('Comprobando publicación confirmada…');await dpDrain()})}catch(e){dpError(e)}finally{loadBusy=false;b.disabled=false;}
+});
 document.getElementById('reopenMonthBtn').addEventListener('click',async()=>{
  const mk=activeDashboardSource;if(mk==='current'||!confirm(`¿Reabrir ${displayMonth(mk)} conservando el resumen anterior?`))return;
  try{await subscribeMonth(mk);const archived=Object.values(db.orders).filter(o=>o.mes===mk&&o.archived&&o.archiveReason==='cierre_mes');
