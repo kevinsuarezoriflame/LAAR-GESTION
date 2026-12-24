@@ -489,28 +489,28 @@ textarea{width:100%;min-height:460px;border:1px solid #ccd4d9;border-radius:8px;
 
 
 /* ===== Columnas fijas en PEDIDOS =====
-   NO GUIA | FECHA | COD DISTR. | NOMBRE DESTINATARIO
+   SLA | NO GUIA | FECHA | COD DISTR. | NOMBRE DESTINATARIO
 */
-#ordersGrid table th:nth-child(1), #ordersGrid table td:nth-child(1){position:sticky;left:0;width:86px;min-width:86px;max-width:86px}
-#ordersGrid table th:nth-child(2), #ordersGrid table td:nth-child(2){position:sticky;left:86px;width:72px;min-width:72px;max-width:72px}
-#ordersGrid table th:nth-child(3), #ordersGrid table td:nth-child(3){position:sticky;left:158px;width:76px;min-width:76px;max-width:76px}
-#ordersGrid table th:nth-child(4), #ordersGrid table td:nth-child(4){position:sticky;left:234px;width:190px;min-width:190px;max-width:190px}
+#ordersGrid table th:nth-child(2), #ordersGrid table td:nth-child(2){position:sticky;left:44px;width:86px;min-width:86px;max-width:86px}
+#ordersGrid table th:nth-child(3), #ordersGrid table td:nth-child(3){position:sticky;left:130px;width:72px;min-width:72px;max-width:72px}
+#ordersGrid table th:nth-child(4), #ordersGrid table td:nth-child(4){position:sticky;left:202px;width:76px;min-width:76px;max-width:76px}
+#ordersGrid table th:nth-child(5), #ordersGrid table td:nth-child(5){position:sticky;left:278px;width:190px;min-width:190px;max-width:190px}
 
-#ordersGrid table td:nth-child(-n+4){
+#ordersGrid table td:nth-child(-n+5){
   background:#fff;
   z-index:3;
   overflow:hidden;
   text-overflow:ellipsis;
 }
-#ordersGrid table th:nth-child(-n+4){
+#ordersGrid table th:nth-child(-n+5){
   background:#fafbfb;
   z-index:7;
 }
-#ordersGrid table th:nth-child(4),
-#ordersGrid table td:nth-child(4){
+#ordersGrid table th:nth-child(5),
+#ordersGrid table td:nth-child(5){
   box-shadow:5px 0 7px -6px rgba(0,0,0,.45);
 }
-#ordersGrid tbody tr:hover td:nth-child(-n+4){background:#fffbea}
+#ordersGrid tbody tr:hover td:nth-child(-n+5){background:#fffbea}
 
 
 /* ===== Gestión como botón de comentario ===== */
@@ -526,12 +526,12 @@ textarea{width:100%;min-height:460px;border:1px solid #ccd4d9;border-radius:8px;
 
 
 /* ===== Guías LAAR destacadas ===== */
-#ordersGrid table td:nth-child(1){
+#ordersGrid table td:nth-child(2){
   color:#8a6b00;
   font-weight:900;
   text-shadow:0 0 0 #111;
 }
-#ordersGrid table th:nth-child(1){
+#ordersGrid table th:nth-child(2){
   color:#111;
   font-weight:900;
 }
@@ -561,11 +561,11 @@ textarea{width:100%;min-height:460px;border:1px solid #ccd4d9;border-radius:8px;
 }
 
 
-/* v51: five pinned columns, bounded table and independently scrolling dashboard. */
+/* Six pinned columns including compact SLA; independently scrolling dashboard. */
 #inicio.page.active{height:calc(100vh - 20px);overflow-y:auto;overflow-x:hidden;padding-right:6px}
-#ordersGrid table th:nth-child(5),#ordersGrid table td:nth-child(5){position:sticky;left:424px;width:300px;min-width:300px;max-width:300px;background:#fff;z-index:3;overflow:hidden;text-overflow:ellipsis;box-shadow:5px 0 7px -6px rgba(0,0,0,.45)}
-#ordersGrid table th:nth-child(5){background:#fafbfb;z-index:7}
-#ordersGrid tbody tr:hover td:nth-child(5){background:#fffbea}
+#ordersGrid table th:nth-child(6),#ordersGrid table td:nth-child(6){position:sticky;left:468px;width:300px;min-width:300px;max-width:300px;background:#fff;z-index:3;overflow:hidden;text-overflow:ellipsis;box-shadow:5px 0 7px -6px rgba(0,0,0,.45)}
+#ordersGrid table th:nth-child(6){background:#fafbfb;z-index:7}
+#ordersGrid tbody tr:hover td:nth-child(6){background:#fffbea}
 .multi-state{position:relative;font-size:12px}.multi-state summary{height:34px;padding:8px;border:1px solid #d5dce0;border-radius:6px;cursor:pointer;background:#fff;white-space:nowrap;overflow:hidden}
 #stateChecks{position:absolute;top:36px;left:0;min-width:240px;max-height:320px;overflow:auto;background:#fff;padding:8px;border:1px solid #d5dce0;border-radius:8px;box-shadow:0 8px 20px #0002;z-index:50}
 #stateChecks label{display:flex;gap:8px;align-items:center;padding:7px;font-size:12px;font-weight:400}#stateChecks input{width:15px;height:15px;padding:0}
@@ -603,7 +603,12 @@ textarea{width:100%;min-height:460px;border:1px solid #ccd4d9;border-radius:8px;
 .sla-priority-bar .sla-chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 9px;border:1px solid #dce3e6;border-radius:7px;cursor:pointer;font:inherit;white-space:nowrap}
 .sla-chip strong{font-size:15px}.sla-chip[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:1px}.sla-chip:focus-visible{outline:2px solid #1768bc;outline-offset:2px}
 .sla-all,.sla-unknown{background:#fff;color:#566570}.sla-ok{background:#eaf8ee;color:#087d38}.sla-soon{background:#fff8df;color:#906700}.sla-late{background:#fff0e2;color:#ae4d00}.sla-critical{background:#ffeded;color:#c51620}
-.sla-note{font-size:10px;color:#7c8790;margin-left:3px}.sla-priority-cell{min-width:115px}.sla-row-badge{display:inline-block;border-radius:4px;padding:3px 6px;font-size:10px;font-weight:700;white-space:nowrap}.sla-no-priority{color:#89939c;font-size:10px}
+.sla-note{font-size:10px;color:#7c8790;margin-left:3px}#ordersGrid table th.sla-priority-cell,#ordersGrid table td.sla-priority-cell{position:sticky;left:0;width:44px;min-width:44px;max-width:44px;padding:3px 4px;text-align:center}
+#ordersGrid .sla-priority-cell .sla-row-badge{padding:2px 4px;font-size:9px;line-height:12px}
+#ordersGrid .sla-priority-cell .sla-blink{animation:sla-priority-pulse 1.8s ease-in-out infinite}
+@keyframes sla-priority-pulse{0%,100%{background-color:#ffeded;color:#c51620}50%{background-color:#c51620;color:#fff}}
+@media(prefers-reduced-motion:reduce){#ordersGrid .sla-priority-cell .sla-blink{animation:none;box-shadow:inset 0 0 0 1px #c51620}}
+.sla-row-badge{display:inline-block;border-radius:4px;padding:3px 6px;font-size:10px;font-weight:700;white-space:nowrap}.sla-no-priority{color:#89939c;font-size:10px}
 </style>
 </head>
 <body>
@@ -1976,7 +1981,12 @@ function slaPriority(o,today=slaTodayCache){
   if(days<0)return {key:'unknown',label:'Fecha futura',days:null};
   return days<=1?{key:'ok',label:'En plazo',days}:days===2?{key:'soon',label:'Por vencer',days}:days===3?{key:'late',label:'Vencido',days}:{key:'critical',label:'Crítico',days};
 }
-function slaPriorityBadge(o){const p=slaPriority(o);if(!p.key)return '<span class="sla-no-priority">—</span>';return `<span class="sla-row-badge sla-${p.key}">${p.label}${p.days===null?'':` · ${p.days} ${p.days===1?'día':'días'}`}</span>`;}
+function slaPriorityBadge(o){
+  const p=slaPriority(o);
+  if(!p.key)return '<span class="sla-no-priority">—</span>';
+  const detail=p.days===null?p.label:`${p.label} · ${p.days} ${p.days===1?'día':'días'} sin entrega`;
+  return `<span class="sla-row-badge sla-${p.key}${p.days!==null&&p.days>=10?' sla-blink':''}" title="${escapeHtml(detail)}" aria-label="${escapeHtml(detail)}">${p.days===null?'?':`${p.days}d`}</span>`;
+}
 function renderSlaPriorityBar(rows){
   slaTodayCache=slaTodayDay();
   const box=document.getElementById('slaPriorityBar');if(!box)return;
@@ -2062,6 +2072,7 @@ function agencyCellHTML(o){
 function gridHTML(rows){
   return `<div class="gridwrap"><div class="tablebar"><span>${rows.length.toLocaleString('es-EC')} pedidos visibles</span><span>Vista compacta tipo Excel · edición directa</span></div>
   <div class="table-scroll"><table><thead><tr>
+  <th class="sla-priority-cell" title="Prioridad SLA · días sin entrega">SLA</th>
   <th>NO GUIA</th>
   <th>FECHA</th>
   <th>COD DISTR.</th>
@@ -2090,9 +2101,9 @@ function gridHTML(rows){
       </button>
     </th>
   <th>GESTION</th>
-  <th>PRIORIDAD SLA</th>
   <th>CLASIFICACION/CLAIMS</th>
   </tr></thead><tbody>${rows.map(o=>`<tr data-order-id="${escapeHtml(orderId(o))}">
+  <td class="sla-priority-cell">${slaPriorityBadge(o)}</td>
   <td>${escapeHtml(o.guia||'')}</td>
   <td>${escapeHtml(fmtDate(parseDate(o.fechaGuia))||o.fechaGuia||'')}</td>
   <td>${escapeHtml(o.codDistr||'')}</td>
@@ -2126,7 +2137,6 @@ function gridHTML(rows){
       </svg>
     </button>
   </td>
-  <td class="sla-priority-cell">${slaPriorityBadge(o)}</td>
   <td class="editable"><select data-edit="clasificacion" data-id="${escapeHtml(orderId(o))}"><option value=""></option>${db.classes.map(c=>`<option value="${escapeHtml(c)}" ${o.clasificacion===c?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select></td>
   </tr>`).join('')}</tbody></table></div></div>`
 }
